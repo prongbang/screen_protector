@@ -122,6 +122,7 @@ private extension SwiftScreenProtectorPlugin {
             isPreventScreenshotEnabled = true
             updateWindowIfNeeded()
             protectKit.enabledPreventScreenshot()
+            exposeProtectedViewToAccessibility()
             result(true)
             break
         case .preventScreenshotOff:
@@ -174,6 +175,26 @@ private extension SwiftScreenProtectorPlugin {
         }
     }
 
+    // The screenshot protection hosts the Flutter view inside a secure UITextField. UIKit reads a
+    // text field as a single accessibility element and skips its subviews, which hides the whole
+    // app from VoiceOver. Marking the view's ancestors as containers exposes the app again.
+    // Screenshots stay blocked, since that only relies on the secure layer.
+    func exposeProtectedViewToAccessibility() {
+        // The kit attaches its overlay on a later main queue turn, so this has to run after it.
+        DispatchQueue.main.async {
+            let flutterViews = Self.connectedWindows().compactMap {
+                ($0.rootViewController as? FlutterViewController)?.viewIfLoaded
+            }
+            for flutterView in flutterViews {
+                var ancestor = flutterView.superview
+                while let view = ancestor {
+                    view.isAccessibilityElement = false
+                    ancestor = view.superview
+                }
+            }
+        }
+    }
+
     func applyDataLeakageProtection() {
         updateWindowIfNeeded()
         clearDataLeakageProtection()
@@ -212,5 +233,14 @@ private extension SwiftScreenProtectorPlugin {
                 .first { $0.isKeyWindow }
         }
         return UIApplication.shared.keyWindow
+    }
+
+    static func connectedWindows() -> [UIWindow] {
+        if #available(iOS 13.0, *) {
+            return UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap { $0.windows }
+        }
+        return UIApplication.shared.windows
     }
 }
